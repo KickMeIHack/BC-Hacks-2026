@@ -1,0 +1,2 @@
+# No third-party packages are required.
+# The controller, tests and tools use only the Python standard library (Python >= 3.9).

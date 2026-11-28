@@ -1,0 +1,15 @@
+AUTONOMOUS CONTROL BENCHMARK REPORT
+Total: 98.113/100
+
+Target Selection: 13.850/15
+Drivetrain Control: 14.452/15
+Launcher Tracking: 19.811/20
+Firing Decisions: 30.000/30
+Safety Compliance: 10.000/10
+Robustness Execution: 10.000/10
+
+Frames evaluated: 600
+Shots: 20
+Successful shots: 20
+Safety violations: 0
+Validation errors: 0

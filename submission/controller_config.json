@@ -1,0 +1,90 @@
+{
+  "_comment": "Controller tuning parameters. Every key is optional (built-in defaults in heat_controller/config.py); see docs/ALGORITHM.md. Published limits come from interface_config.json, not from this file.",
+  "perception": {
+    "min_confidence": 0.5,
+    "min_visible_fraction": 0.4,
+    "height_range_m": [
+      -0.5,
+      3.0
+    ],
+    "max_abs_coordinate_m": 50.0
+  },
+  "tracking": {
+    "position_noise_m": 0.08,
+    "velocity_noise_mps": 0.1,
+    "height_noise_m": 0.04,
+    "accel_noise_mps2": 0.4,
+    "age_noise_scale_ms": 100.0,
+    "gate_sigma": 4.0,
+    "gate_min_m": 0.6,
+    "reassociation_gate_m": 0.8,
+    "outliers_before_reinit": 3,
+    "maneuver_velocity_jump_mps": 0.45,
+    "maneuver_frames": 2,
+    "confirm_hits": 3,
+    "tentative_timeout_s": 0.3,
+    "track_timeout_s": 3.0
+  },
+  "targeting": {
+    "armor_priority": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
+    "coast_time_s": 2.0,
+    "switch_margin": 0.25
+  },
+  "drivetrain": {
+    "standoff_m": 4.0,
+    "range_gain": 0.45,
+    "max_range_speed_mps": 1.5,
+    "lateral_gain": 1.2,
+    "max_lateral_speed_mps": 1.0,
+    "yaw_gain": 1.1,
+    "max_yaw_rate_radps": 1.4,
+    "search_yaw_rate_radps": 0.6,
+    "collision_max_forward_mps": 0.15,
+    "collision_max_speed_mps": 0.95,
+    "boundary_margin_m": 0.6,
+    "degraded_speed_scale": 0.5,
+    "limit_safety_factor": 0.98,
+    "max_dt_s": 0.2
+  },
+  "launcher": {
+    "aim_model": "line_of_sight",
+    "gravity_mps2": 9.81,
+    "max_drop_m": 0.15,
+    "max_flight_time_s": 0.25,
+    "speed_slew_mps_per_s": 20.0,
+    "max_dt_s": 0.2
+  },
+  "fire_control": {
+    "max_detection_age_ms": 100,
+    "max_alignment_error_rad": 0.035,
+    "max_aim_uncertainty_rad": 0.025,
+    "max_launcher_rate_radps": 1.5,
+    "max_robot_yaw_rate_radps": 1.0,
+    "min_engagement_range_m": 0.5,
+    "max_engagement_range_m": 10.0,
+    "cooldown_margin_s": 0.05,
+    "ammo_pacing": true,
+    "pacing_factor": 1.0
+  },
+  "safety": {
+    "disabled_modes": [
+      "DISABLED",
+      "ESTOP",
+      "EMERGENCY_STOP",
+      "SAFE_STOP",
+      "STOPPED",
+      "FAULT"
+    ],
+    "max_localization_age_ms": 200,
+    "max_dead_reckoning_s": 0.5
+  }
+}
