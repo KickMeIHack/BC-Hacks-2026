@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 import urllib.request
@@ -46,7 +47,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
+            if not PAGE.exists():
+                msg = f"Dashboard page not found: {PAGE}\nStop this server with: python tools/dashboard.py --stop"
+                return self._send(msg.encode(), "text/plain; charset=utf-8", status=500)
             return self._send(PAGE.read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/info":
+            # Lets run_suite.py tell whether this server serves the same folders it writes to.
+            info = {"page": str(PAGE), "live_dir": str(self.live_dir)}
+            return self._send(json.dumps(info).encode(), "application/json; charset=utf-8")
         if path == "/api/version":
             # A cheap fingerprint of the result files: the page refetches only when it changes.
             stamps = {}
@@ -82,6 +90,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
         pass
 
 
+class DashboardServer(ThreadingHTTPServer):
+    # On Windows, SO_REUSEADDR lets a second server bind a port another process is
+    # already serving, and the old one keeps answering. Fail loudly instead.
+    allow_reuse_address = os.name != "nt"
+    allow_reuse_port = False
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=8000)
@@ -104,7 +119,7 @@ def main() -> int:
     live_dir = Path(args.live_dir).resolve()
     handler = partial(DashboardHandler, live_dir=live_dir)
     try:
-        server = ThreadingHTTPServer((args.host, args.port), handler)
+        server = DashboardServer((args.host, args.port), handler)
     except OSError as exc:
         print(f"error: cannot listen on {args.host}:{args.port} ({exc}); try --port 8001", file=sys.stderr)
         return 2

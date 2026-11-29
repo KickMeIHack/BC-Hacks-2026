@@ -119,13 +119,43 @@ class LiveResults:
         self.status("running")
 
 
-def _dashboard_at(port: int) -> bool:
-    """True if our dashboard server answers on this port."""
+def _get_json(port: int, path: str):
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=0.5) as res:
-            return "runs.csv" in json.loads(res.read().decode())
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=0.5) as res:
+            return json.loads(res.read().decode())
     except Exception:
-        return False
+        return None
+
+
+def _dashboard_at(port: int) -> bool:
+    """True if any copy of our dashboard server answers on this port."""
+    version = _get_json(port, "/api/version")
+    return isinstance(version, dict) and "runs.csv" in version
+
+
+def _same_path(a: str, b: Path) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _dashboard_serves(port: int, live_dir: Path) -> bool:
+    """True if the dashboard on this port is this checkout's, watching live_dir.
+    An older or moved copy (e.g. from another folder) would show stale data or no page."""
+    info = _get_json(port, "/api/info")
+    return (isinstance(info, dict)
+            and _same_path(info.get("page", ""), HERE / "tools" / "dashboard" / "index.html")
+            and _same_path(info.get("live_dir", ""), live_dir))
+
+
+def _stop_dashboard(port: int) -> None:
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"", method="POST")
+        urllib.request.urlopen(req, timeout=2).read()
+    except Exception:
+        return
+    for _ in range(30):                       # wait for the port to be released
+        if _port_free(port):
+            return
+        time.sleep(0.1)
 
 
 def _port_free(port: int) -> bool:
@@ -136,11 +166,16 @@ def _port_free(port: int) -> bool:
 
 def open_dashboard(live_dir: Path, first_port: int = 8000) -> None:
     """Start the live dashboard in the background if needed, then open it in a new tab."""
+    live_dir = Path(live_dir).resolve()
     port = None
     for candidate in range(first_port, first_port + 10):
-        if _dashboard_at(candidate):          # already running: reuse it
-            port = candidate
-            break
+        if _dashboard_at(candidate):
+            if _dashboard_serves(candidate, live_dir):   # already running for this folder: reuse it
+                port = candidate
+                break
+            # A dashboard from another copy of the project (or an older version): replace it.
+            print(f"Replacing a stale dashboard on port {candidate}.")
+            _stop_dashboard(candidate)
         if _port_free(candidate):
             kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
             if os.name == "nt":               # keeps running after this script and its console close
@@ -150,7 +185,7 @@ def open_dashboard(live_dir: Path, first_port: int = 8000) -> None:
             subprocess.Popen([sys.executable, str(HERE / "tools" / "dashboard.py"), "--port", str(candidate),
                               "--live-dir", str(live_dir), "--no-browser"], **kwargs)
             for _ in range(50):
-                if _dashboard_at(candidate):
+                if _dashboard_serves(candidate, live_dir):
                     port = candidate
                     break
                 time.sleep(0.1)
