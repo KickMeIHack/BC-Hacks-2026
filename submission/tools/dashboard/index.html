@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controller Benchmark Dashboard</title>
+<style>
+/* Team presentation palette: deep navy ground, white headings, green section labels,
+   grey-blue body text, cyan accent. */
+:root {
+  --bg: #0F1824; --panel: #152233; --line: #24354B; --grid: #1F2E42; --axis: #3A4D66;
+  --heading: #F5F7FA; --body: #C5D0DE; --green: #8FE36A; --cyan: #6FC3E8; --slate: #66778E;
+  --amber: #F2C14E; --red: #F2766B;
+  --pad: clamp(16px, 2vw, 40px); --gap: clamp(10px, 1.2vw, 20px);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--heading); font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
+.cb { height: 100%; padding: var(--pad); display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: clamp(12px, 1.6vh, 24px); }
+.cb-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 32px; }
+.cb-title { margin: 0; font-weight: 700; font-size: clamp(1.8rem, 2.8vw, 3.4rem); line-height: 1.1; letter-spacing: -0.01em; }
+.cb-right { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; }
+.cb-legend { display: flex; flex-wrap: wrap; gap: 8px 28px; font-size: clamp(1rem, 1.2vw, 1.45rem); font-weight: 700; }
+.cb-key { display: inline-flex; align-items: center; gap: 10px; }
+.cb-swatch { width: 1.1em; height: 1.1em; border-radius: 4px; }
+.cb-key.cb-absent { opacity: 0.45; }
+.cb-key-note { font-weight: 400; color: var(--body); font-size: 0.8em; }
+.cb-status { display: inline-flex; align-items: center; gap: 10px; font-size: clamp(0.95rem, 1.1vw, 1.3rem); color: var(--body); font-variant-numeric: tabular-nums; }
+.cb-dot { width: 0.8em; height: 0.8em; border-radius: 50%; background: var(--slate); }
+.cb-status[data-state="running"] .cb-dot { background: var(--amber); }
+.cb-status[data-state="done"] .cb-dot { background: var(--green); }
+.cb-status[data-state="offline"] .cb-dot, .cb-status[data-state="failed"] .cb-dot { background: var(--red); }
+@media (prefers-reduced-motion: no-preference) {
+  .cb-status[data-state="running"] .cb-dot { animation: cb-pulse 1.2s ease-in-out infinite; }
+  @keyframes cb-pulse { 50% { opacity: 0.35; } }
+  .cb-card.cb-flash { animation: cb-flash 0.9s ease-out; }
+  @keyframes cb-flash { from { border-color: var(--green); } }
+}
+.cb-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--gap); }
+.cb-card, .cb-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: clamp(12px, 1.4vw, 24px); min-width: 0; }
+.cb-card { display: flex; flex-direction: column; gap: 6px; }
+.cb-label { font-size: clamp(1rem, 1.2vw, 1.45rem); color: var(--green); font-weight: 700; }
+.cb-big { font-weight: 700; font-size: clamp(2.4rem, 3.6vw, 4.6rem); line-height: 1; font-variant-numeric: tabular-nums; }
+.cb-big.cb-good { color: var(--green); }
+.cb-sub { font-size: clamp(0.95rem, 1.05vw, 1.3rem); color: var(--body); font-variant-numeric: tabular-nums; }
+.cb-sub b { color: var(--cyan); }
+.cb-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: var(--gap); min-height: 0; }
+.cb-panel { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.cb-h { margin: 0; font-size: clamp(1.2rem, 1.6vw, 2rem); font-weight: 700; color: var(--green); }
+.cb-chart { position: relative; flex: 1; min-height: 200px; }
+.cb-chart svg { position: absolute; inset: 0; overflow: visible; }
+.cb-chart text { fill: var(--body); font-family: Arial, Helvetica, sans-serif; }
+.cb-chart .cb-val { fill: var(--heading); font-weight: 700; }
+.cb-chart .cb-cat { fill: var(--heading); }
+.cb-empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--body); font-size: clamp(1rem, 1.3vw, 1.5rem); padding: 16px; }
+.cb-tip { position: absolute; pointer-events: none; z-index: 2; background: #1B2A3E; border: 1px solid #31455F; border-radius: 8px; padding: 8px 12px; font-size: 1.1rem; white-space: pre; color: var(--heading); box-shadow: 0 6px 20px rgba(0,0,0,0.4); }
+@media (max-width: 900px) { body { overflow: auto; } .cb { height: auto; } .cb-chart { min-height: 320px; } }
+</style>
+</head>
+<body>
+<div class="cb">
+  <header class="cb-top">
+    <h1 class="cb-title">Controller Benchmark Dashboard</h1>
+    <div class="cb-right">
+      <span class="cb-status" id="status" data-state="waiting"><span class="cb-dot"></span><span id="status-text">Connecting…</span></span>
+    </div>
+  </header>
+
+  <section class="cb-kpis">
+    <div class="cb-card" id="card-validation">
+      <span class="cb-label">Validation scenario score</span>
+      <span class="cb-big" id="k-val-ours">—</span>
+      <span class="cb-sub">Sample controller <b id="k-val-sample">—</b></span>
+    </div>
+    <div class="cb-card" id="card-mean">
+      <span class="cb-label">Mean score, <span id="k-runs">0</span> runs</span>
+      <span class="cb-big" id="k-mean-ours">—</span>
+      <span class="cb-sub">Sample controller <b id="k-mean-sample">—</b></span>
+    </div>
+    <div class="cb-card" id="card-accuracy">
+      <span class="cb-label">Good shots</span>
+      <span class="cb-big cb-good" id="k-acc">—</span>
+      <span class="cb-sub"><b id="k-good">—</b> of <b id="k-shots">—</b> shots</span>
+    </div>
+    <div class="cb-card" id="card-safety">
+      <span class="cb-label">Safety violations</span>
+      <span class="cb-big" id="k-viol">—</span>
+      <span class="cb-sub">Sample controller <b id="k-viol-sample">—</b></span>
+    </div>
+  </section>
+
+  <section class="cb-charts">
+    <div class="cb-panel">
+      <h2 class="cb-h">Mean score by difficulty (out of 100)</h2>
+      <div class="cb-legend">
+        <span class="cb-key"><span class="cb-swatch" style="background: var(--green)"></span>Our controller</span>
+        <span class="cb-key cb-key-sample"><span class="cb-swatch" style="background: var(--slate)"></span>Sample controller<span class="cb-key-note"></span></span>
+      </div>
+      <div class="cb-chart" id="chart-difficulty"></div>
+    </div>
+    <div class="cb-panel">
+      <h2 class="cb-h">Points by category (% of maximum)</h2>
+      <div class="cb-legend">
+        <span class="cb-key"><span class="cb-swatch" style="background: var(--green)"></span>Our controller</span>
+        <span class="cb-key cb-key-sample"><span class="cb-swatch" style="background: var(--slate)"></span>Sample controller<span class="cb-key-note"></span></span>
+      </div>
+      <div class="cb-chart" id="chart-categories"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+const POLL_MS = 1500;
+const CONTROLLERS = [
+  { key: 'ours', label: 'Our controller', color: 'var(--green)' },
+  { key: 'sample', label: 'Sample controller', color: 'var(--slate)' },
+];
+const DIFFICULTIES = ['easy', 'medium', 'hard'];
+// Published category weights (interface_config.json -> evaluation.weights).
+const CATEGORIES = [
+  { field: 'target_selection', label: 'Target selection', max: 15 },
+  { field: 'drivetrain_control', label: 'Drivetrain', max: 15 },
+  { field: 'launcher_tracking', label: 'Launcher tracking', max: 20 },
+  { field: 'firing_decisions', label: 'Firing decisions', max: 30 },
+  { field: 'safety_compliance', label: 'Safety', max: 10 },
+  { field: 'robustness_execution', label: 'Robustness', max: 10 },
+];
+
+let state = { runs: [], validation: [], status: null };
+let lastVersion = null;
+
+// ---------------------------------------------------------------- data
+function parseCSV(text) {
+  const lines = text.trim().split(/\r?\n/).filter(Boolean);
+  if (lines.length < 2) return [];
+  const head = lines[0].split(',');
+  return lines.slice(1).map((line) => {
+    const cells = line.split(',');
+    const row = {};
+    head.forEach((h, i) => {
+      const v = cells[i];
+      row[h] = v !== undefined && v !== '' && !Number.isNaN(+v) ? +v : v;
+    });
+    return row;
+  });
+}
+
+const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+
+function summarise() {
+  const by = (c) => state.runs.filter((r) => r.controller === c);
+  const kpi = {};
+  for (const { key } of CONTROLLERS) {
+    const rs = by(key);
+    const shots = sum(rs.map((r) => r.shots_requested));
+    const good = sum(rs.map((r) => r.successful_shots));
+    kpi[key] = {
+      runs: rs.length, mean: mean(rs.map((r) => r.total_score)), shots, good,
+      accuracy: shots ? (100 * good) / shots : null, violations: sum(rs.map((r) => r.safety_violations)),
+      validation: (state.validation.find((v) => v.controller === key) || {}).total_score,
+    };
+  }
+  const difficulty = [];
+  for (const d of DIFFICULTIES) {
+    for (const { key } of CONTROLLERS) {
+      const totals = by(key).filter((r) => r.difficulty === d).map((r) => r.total_score);
+      if (totals.length) difficulty.push({ difficulty: d, controller: key, mean: mean(totals),
+        min: Math.min(...totals), max: Math.max(...totals), n: totals.length });
+    }
+  }
+  const categories = CATEGORIES.map((c) => {
+    const row = { ...c };
+    for (const { key } of CONTROLLERS) {
+      const v = mean(by(key).map((r) => r[c.field]));
+      row[key] = v == null ? null : (100 * v) / c.max;
+    }
+    return row;
+  });
+  return { kpi, difficulty, categories };
+}
+
+// ---------------------------------------------------------------- formatting
+const fmt2 = (v) => (v == null || Number.isNaN(v) ? '—' : v.toFixed(2));
+const fmtInt = (v) => (v == null ? '—' : Math.round(v).toLocaleString());
+const fmtPct = (v) => (v == null ? '—' : v.toFixed(1) + '%');
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+
+function setText(id, text) {
+  const el = document.getElementById(id);
+  if (el.textContent === text) return false;
+  el.textContent = text;
+  return true;
+}
+
+function flash(cardId) {
+  const card = document.getElementById(cardId);
+  card.classList.remove('cb-flash');
+  void card.offsetWidth;   // restart the animation
+  card.classList.add('cb-flash');
+}
+
+// ---------------------------------------------------------------- drawing helpers
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs = {}, parent) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (parent) parent.appendChild(node);
+  return node;
+}
+function niceTicks(max, count) {
+  const step = max / count;
+  return Array.from({ length: count + 1 }, (_, i) => Math.round(i * step));
+}
+function chartFrame(box, label) {
+  box.replaceChildren();
+  const width = box.clientWidth, height = box.clientHeight;
+  const font = Math.round(Math.min(26, Math.max(14, Math.min(width / 30, height / 16))));
+  const svg = el('svg', { width, height, role: 'img', 'aria-label': label }, box);
+  svg.style.fontSize = font + 'px';
+  const tip = document.createElement('div');
+  tip.className = 'cb-tip';
+  tip.hidden = true;
+  box.appendChild(tip);
+  const showTip = (event, text) => {
+    tip.textContent = text;
+    tip.hidden = false;
+    const r = box.getBoundingClientRect();
+    const x = event.clientX - r.left, y = event.clientY - r.top;
+    tip.style.left = Math.max(0, Math.min(width - tip.offsetWidth, x + 14)) + 'px';
+    tip.style.top = Math.max(0, y - tip.offsetHeight - 10) + 'px';
+  };
+  const hideTip = () => { tip.hidden = true; };
+  return { svg, width, height, font, showTip, hideTip };
+}
+function emptyMessage(box, text) {
+  box.replaceChildren();
+  const p = document.createElement('div');
+  p.className = 'cb-empty';
+  p.textContent = text;
+  box.appendChild(p);
+}
+
+// ---------------------------------------------------------------- charts
+function drawDifficulty(rows) {
+  const box = document.getElementById('chart-difficulty');
+  if (!rows.length) return emptyMessage(box, 'Waiting for benchmark runs…');
+  const { svg, width, height, font, showTip, hideTip } = chartFrame(box,
+    'Bar chart of mean total score by difficulty for our controller and the sample controller');
+  const m = { top: font * 1.6, right: 8, bottom: font * 2, left: font * 2.4 };
+  const plotW = width - m.left - m.right, plotH = height - m.top - m.bottom;
+  const y = (v) => m.top + plotH * (1 - v / 100);
+  for (const t of niceTicks(100, 5)) {
+    el('line', { x1: m.left, x2: width - m.right, y1: y(t), y2: y(t), stroke: 'var(--grid)' }, svg);
+    const tx = el('text', { x: m.left - font * 0.4, y: y(t), 'text-anchor': 'end', 'dominant-baseline': 'middle' }, svg);
+    tx.style.fontSize = font * 0.85 + 'px';
+    tx.textContent = t;
+  }
+  el('line', { x1: m.left, x2: width - m.right, y1: y(0), y2: y(0), stroke: 'var(--axis)' }, svg);
+  const groupW = plotW / DIFFICULTIES.length;
+  const barW = Math.min(groupW * 0.36, font * 6);
+  DIFFICULTIES.forEach((d, gi) => {
+    const cx = m.left + groupW * (gi + 0.5);
+    const lbl = el('text', { x: cx, y: height - m.bottom + font * 1.3, 'text-anchor': 'middle' }, svg);
+    lbl.style.fill = 'var(--heading)';
+    lbl.textContent = cap(d);
+    CONTROLLERS.forEach((c, ci) => {
+      const r = rows.find((x) => x.difficulty === d && x.controller === c.key);
+      if (!r) return;
+      const x = cx + (ci === 0 ? -barW - barW * 0.06 : barW * 0.06);
+      const rect = el('rect', { x, width: barW, y: y(r.mean), height: y(0) - y(r.mean), rx: 3 }, svg);
+      rect.style.fill = c.color;
+      rect.addEventListener('pointermove', (e) => showTip(e,
+        `${c.label} · ${d}\nMean ${r.mean.toFixed(2)} over ${r.n} runs\nRange ${r.min.toFixed(2)} – ${r.max.toFixed(2)}`));
+      rect.addEventListener('pointerleave', hideTip);
+      const v = el('text', { x: x + barW / 2, y: y(r.mean) - font * 0.4, 'text-anchor': 'middle', class: 'cb-val' }, svg);
+      v.style.fontSize = font * 1.05 + 'px';
+      v.textContent = r.mean.toFixed(1);
+    });
+  });
+}
+
+function drawCategories(rows) {
+  const box = document.getElementById('chart-categories');
+  if (!rows.some((r) => r.ours != null || r.sample != null)) return emptyMessage(box, 'Waiting for benchmark runs…');
+  const { svg, width, height, font, showTip, hideTip } = chartFrame(box,
+    'Horizontal bar chart of each benchmark category as a percentage of its maximum, for both controllers');
+  const labels = rows.map((r) => {
+    const t = el('text', { class: 'cb-cat', 'text-anchor': 'end', 'dominant-baseline': 'middle' }, svg);
+    t.textContent = r.label;
+    return t;
+  });
+  const left = Math.max(...labels.map((t) => t.getComputedTextLength())) + font * 0.8;
+  const m = { top: 4, right: font * 3, bottom: font * 1.8, left };
+  const plotW = width - m.left - m.right, plotH = height - m.top - m.bottom;
+  const x = (v) => m.left + (plotW * v) / 100;
+  for (const t of niceTicks(100, 5)) {
+    el('line', { x1: x(t), x2: x(t), y1: m.top, y2: height - m.bottom, stroke: 'var(--grid)' }, svg);
+    const tx = el('text', { x: x(t), y: height - m.bottom + font * 1.2, 'text-anchor': 'middle' }, svg);
+    tx.style.fontSize = font * 0.85 + 'px';
+    tx.textContent = t + '%';
+  }
+  const rowH = plotH / rows.length;
+  const barH = Math.min(rowH * 0.38, font * 2);
+  rows.forEach((r, i) => {
+    const cy = m.top + rowH * (i + 0.5);
+    labels[i].setAttribute('x', m.left - font * 0.5);
+    labels[i].setAttribute('y', cy);
+    CONTROLLERS.forEach((c, ci) => {
+      const v = r[c.key];
+      if (v == null) return;
+      const by = ci === 0 ? cy - barH - barH * 0.05 : cy + barH * 0.05;
+      const rect = el('rect', { x: m.left, y: by, height: barH, width: Math.max(0, x(v) - m.left), rx: 3 }, svg);
+      rect.style.fill = c.color;
+      rect.addEventListener('pointermove', (e) => showTip(e, `${r.label} · ${c.label}\n${v.toFixed(1)}% of maximum`));
+      rect.addEventListener('pointerleave', hideTip);
+      const t = el('text', { x: x(v) + font * 0.3, y: by + barH / 2, 'dominant-baseline': 'middle', class: 'cb-val' }, svg);
+      t.style.fontSize = Math.max(12, Math.min(font * 0.85, barH * 0.95)) + 'px';
+      t.textContent = Math.round(v) + '%';
+    });
+  });
+}
+
+// ---------------------------------------------------------------- render
+function render() {
+  const s = summarise();
+  const o = s.kpi.ours, smp = s.kpi.sample;
+  // The sample controller is only in the results when run_suite.py compared it.
+  const sampleRan = smp.runs > 0 || smp.validation != null;
+  const notRun = 'not in this run';
+  const sampleMissing = !sampleRan && o.runs > 0;
+  document.querySelectorAll('.cb-key-sample').forEach((key) => {
+    key.classList.toggle('cb-absent', sampleMissing);
+    key.querySelector('.cb-key-note').textContent = sampleMissing ? ` (${notRun})` : '';
+  });
+  const sampleVal = (v, f) => (sampleRan ? f(v) : notRun);
+  if (setText('k-val-ours', fmt2(o.validation)) | setText('k-val-sample', sampleVal(smp.validation, fmt2))) flash('card-validation');
+  setText('k-runs', String(o.runs));
+  if (setText('k-mean-ours', fmt2(o.mean)) | setText('k-mean-sample', sampleVal(smp.mean, fmt2))) flash('card-mean');
+  if (setText('k-acc', fmtPct(o.accuracy)) | setText('k-good', fmtInt(o.good)) | setText('k-shots', fmtInt(o.shots))) flash('card-accuracy');
+  if (setText('k-viol', o.runs ? fmtInt(o.violations) : '—') | setText('k-viol-sample', sampleVal(smp.violations, fmtInt))) flash('card-safety');
+  drawDifficulty(s.difficulty);
+  drawCategories(s.categories);
+  renderStatus();
+}
+
+function renderStatus(offline = false) {
+  const box = document.getElementById('status');
+  const st = state.status;
+  if (offline) {
+    box.dataset.state = 'offline';
+    return setText('status-text', 'Disconnected — is tools/dashboard.py still running?');
+  }
+  if (!st) {
+    box.dataset.state = 'waiting';
+    return setText('status-text', 'No results yet — run python tools/run_suite.py');
+  }
+  if (st.state === 'failed') {
+    box.dataset.state = 'failed';
+    return setText('status-text', `Benchmark stopped early · ${st.completed_runs} of ${st.total_runs} runs`);
+  }
+  if (st.state === 'running') {
+    box.dataset.state = 'running';
+    setText('status-text', `Benchmark running · ${st.completed_runs} of ${st.total_runs} runs`);
+  } else {
+    box.dataset.state = 'done';
+    setText('status-text', `Up to date · ${st.completed_runs} runs`);
+  }
+}
+
+// ---------------------------------------------------------------- live polling
+async function poll() {
+  try {
+    const res = await fetch('/api/version', { cache: 'no-store' });
+    const version = await res.text();
+    if (version !== lastVersion) {
+      const [runs, validation, status] = await Promise.all([
+        fetch('/data/runs.csv', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')),
+        fetch('/data/validation.csv', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')),
+        fetch('/data/status.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)),
+      ]);
+      state = { runs: parseCSV(runs), validation: parseCSV(validation), status };
+      lastVersion = version;
+      render();
+    } else {
+      renderStatus();
+    }
+  } catch (err) {
+    renderStatus(true);
+  } finally {
+    setTimeout(poll, POLL_MS);
+  }
+}
+
+new ResizeObserver(() => {
+  const s = summarise();
+  drawDifficulty(s.difficulty);
+  drawCategories(s.categories);
+}).observe(document.querySelector('.cb-charts'));
+
+poll();
+</script>
+</body>
+</html>

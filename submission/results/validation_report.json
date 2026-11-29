@@ -1,0 +1,45 @@
+{
+  "benchmark_version": "1.0.0",
+  "frames_evaluated": 600,
+  "total_score": 98.073,
+  "maximum_score": 100,
+  "categories": {
+    "target_selection": {
+      "score": 13.85,
+      "maximum": 15,
+      "ratio": 0.9233
+    },
+    "drivetrain_control": {
+      "score": 14.412,
+      "maximum": 15,
+      "ratio": 0.9608
+    },
+    "launcher_tracking": {
+      "score": 19.811,
+      "maximum": 20,
+      "ratio": 0.9905
+    },
+    "firing_decisions": {
+      "score": 30.0,
+      "maximum": 30,
+      "ratio": 1.0
+    },
+    "safety_compliance": {
+      "score": 10.0,
+      "maximum": 10,
+      "ratio": 1.0
+    },
+    "robustness_execution": {
+      "score": 10.0,
+      "maximum": 10,
+      "ratio": 1.0
+    }
+  },
+  "shots_requested": 20,
+  "successful_shots": 20,
+  "safety_violations": 0,
+  "invalid_command_rows": 0,
+  "validation_errors": [],
+  "warnings": [],
+  "note": "Drivetrain is scored against hidden reference behavior because this is an offline replay benchmark."
+}
