@@ -75,7 +75,6 @@ class Observation:
     Row identity (scenario_id, frame_id, timestamp text) is copied to the
     command row by the pipeline straight from the raw CSV row.
     """
-    timestamp_s: Optional[float]
     dt_s: Optional[float]
     time_remaining_s: Optional[float]
     # operating / safety state
@@ -173,7 +172,6 @@ def parse_observation(row: Dict[str, str], max_targets: int) -> Observation:
     ammo = r.number("ammo_remaining")
 
     obs = Observation(
-        timestamp_s=r.number("timestamp_s"),
         dt_s=r.number("dt_s"),
         time_remaining_s=r.number("match_time_remaining_s"),
         # Safety-relevant flags default to the *safe* interpretation.

@@ -16,6 +16,9 @@ dashboard is started in the background (if it is not already running) and
 opened in a new browser tab; it redraws within a couple of seconds of each
 run and keeps showing the last run after this script ends.
 
+Scenarios run in parallel, one per CPU core by default (--jobs N to change,
+--jobs 1 for one at a time); results are the same either way.
+
 Relative paths (--out, --live-dir, --params) are relative to the submission
 folder, so this can be started from any directory.
 """
@@ -30,9 +33,11 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
@@ -87,6 +92,7 @@ class LiveResults:
         self.folder = folder
         self.total = total_runs
         self.runs, self.validation = [], []
+        self._lock = threading.Lock()          # runs finish on several threads at once
         folder.mkdir(parents=True, exist_ok=True)
         self._write_csv("runs.csv", RUN_FIELDS, [])
         self._write_csv("validation.csv", VALIDATION_FIELDS, [])
@@ -95,7 +101,17 @@ class LiveResults:
     def _replace(self, name: str, text: str) -> None:
         tmp = self.folder / (name + ".tmp")
         tmp.write_text(text, encoding="utf-8", newline="")
-        os.replace(tmp, self.folder / name)
+        # On Windows the replace fails while another process has the file open
+        # (the dashboard reading it, an editor, antivirus). That is brief: retry.
+        for attempt in range(40):
+            try:
+                os.replace(tmp, self.folder / name)
+                return
+            except PermissionError:
+                time.sleep(0.025 * (attempt + 1) if attempt < 10 else 0.25)
+        # Still locked after ~8 s: skip this update rather than stop the benchmark.
+        # The next update rewrites the whole file, so the dashboard catches up.
+        print(f"warning: could not update {self.folder / name} (file in use); continuing", file=sys.stderr)
 
     def _write_csv(self, name: str, fields, rows) -> None:
         buf = io.StringIO()
@@ -105,18 +121,24 @@ class LiveResults:
         self._replace(name, buf.getvalue())
 
     def status(self, state: str) -> None:
+        with self._lock:
+            self._write_status(state)
+
+    def _write_status(self, state: str) -> None:
         self._replace("status.json", json.dumps({
             "state": state, "completed_runs": len(self.runs), "total_runs": self.total}, indent=2))
 
     def add_run(self, row: dict) -> None:
-        self.runs.append(row)
-        self._write_csv("runs.csv", RUN_FIELDS, self.runs)
-        self.status("running")
+        with self._lock:
+            self.runs.append(row)
+            self._write_csv("runs.csv", RUN_FIELDS, self.runs)
+            self._write_status("running")
 
     def add_validation(self, row: dict) -> None:
-        self.validation.append(row)
-        self._write_csv("validation.csv", VALIDATION_FIELDS, self.validation)
-        self.status("running")
+        with self._lock:
+            self.validation.append(row)
+            self._write_csv("validation.csv", VALIDATION_FIELDS, self.validation)
+            self._write_status("running")
 
 
 def _get_json(port: int, path: str):
@@ -220,6 +242,8 @@ def main() -> int:
     p.add_argument("--no-live", action="store_true", help="do not write live dashboard files")
     p.add_argument("--no-dashboard", action="store_true", help="do not start or open the live dashboard")
     p.add_argument("--port", type=int, default=8000, help="first port to try for the live dashboard")
+    p.add_argument("--jobs", "-j", type=int, default=os.cpu_count() or 1,
+                   help="scenarios to run at once (default: number of CPU cores; 1 = one at a time)")
     args = p.parse_args()
     args.params = str(_in_submission(args.params))
     args.live_dir = str(_in_submission(args.live_dir))
@@ -262,19 +286,34 @@ def run_all(args, benchmark: Path, labels: dict, seeds, live) -> dict:
                 (workdir / name).write_bytes((benchmark / name).read_bytes())
             for label, cmd in labels.items():
                 live.add_validation(report_row(evaluate_one(benchmark, workdir, cmd, label), controller=label))
-        for difficulty in args.difficulties:
-            for seed in seeds:
-                workdir = Path(tmp) / f"{difficulty}_{seed}"
-                workdir.mkdir()
-                (workdir / "interface_config.json").write_bytes(
-                    (benchmark / "interface_config.json").read_bytes())
-                run([sys.executable, str(benchmark / "benchmark.py"), "generate", "--seed", str(seed),
-                     "--difficulty", difficulty], workdir)
-                for label, cmd in labels.items():
-                    report = evaluate_one(benchmark, workdir, cmd, label)
+
+        def scenario(difficulty: str, seed: int) -> dict:
+            # Each scenario has its own folder, so scenarios can run side by side.
+            workdir = Path(tmp) / f"{difficulty}_{seed}"
+            workdir.mkdir()
+            (workdir / "interface_config.json").write_bytes(
+                (benchmark / "interface_config.json").read_bytes())
+            run([sys.executable, str(benchmark / "benchmark.py"), "generate", "--seed", str(seed),
+                 "--difficulty", difficulty], workdir)
+            reports = {}
+            for label, cmd in labels.items():
+                reports[label] = evaluate_one(benchmark, workdir, cmd, label)
+                if live:
+                    live.add_run(report_row(reports[label], controller=label, difficulty=difficulty, seed=seed))
+            return reports
+
+        jobs = [(d, s) for d in args.difficulties for s in seeds]
+        pool = ThreadPoolExecutor(max_workers=max(1, args.jobs))
+        try:
+            futures = [pool.submit(scenario, d, s) for d, s in jobs]
+            # Collect in scenario order so the summary is the same however the runs interleave.
+            for (difficulty, _), future in zip(jobs, futures):
+                for label, report in future.result().items():
                     results[label].setdefault(difficulty, []).append(report)
-                    if live:
-                        live.add_run(report_row(report, controller=label, difficulty=difficulty, seed=seed))
+        except BaseException:
+            pool.shutdown(wait=True, cancel_futures=True)   # stop queued scenarios, let running ones end
+            raise
+        pool.shutdown()
     return results
 
 
