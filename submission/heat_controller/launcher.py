@@ -12,7 +12,7 @@ Aim models (controller_config.json -> launcher.aim_model):
 
 Projectile speed: the lowest speed (within limits) that keeps both the flight
 time and the uncompensated gravity drop inside their budgets, so long shots
-are fast and flat while short shots are not needlessly hot.
+are fast and flat while short shots are not needlessly fast.
 
 Setpoints are slew-limited to the published launcher yaw/pitch rates and
 clamped to the yaw/pitch ranges, on every frame without exception. When the

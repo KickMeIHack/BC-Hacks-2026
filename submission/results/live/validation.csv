@@ -1,0 +1,3 @@
+controller,total_score,target_selection,drivetrain_control,launcher_tracking,firing_decisions,safety_compliance,robustness_execution,shots_requested,successful_shots,safety_violations
+ours,98.073,13.85,14.412,19.811,30.0,10.0,10.0,20,20,0
+sample,82.052,10.095,11.696,10.261,30.0,10.0,10.0,182,182,0

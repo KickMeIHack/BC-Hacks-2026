@@ -75,8 +75,37 @@ python benchmark.py evaluate
 ### Reproduce the multi-seed summary
 
 ```bash
-python tools/run_suite.py --seeds 1-20 --compare-sample --out results/benchmark_summary.md
+python tools/run_suite.py --seeds 1-20 --out results/benchmark_summary.md
 ```
+
+### Live dashboard
+
+Running the benchmark opens the dashboard automatically:
+
+```bash
+python tools/run_suite.py --seeds 1-20 --out results/benchmark_summary.md
+```
+
+1. `run_suite.py` starts the dashboard server in the background, unless one
+   is already running.
+2. It opens http://127.0.0.1:8000 in a new browser tab.
+3. It writes each finished run to `results/live/` as soon as the run completes.
+4. The page checks those files every 1.5 seconds and redraws, so its scores
+   and charts fill in while the benchmark is still running.
+
+A status light shows "Benchmark running · N of M runs" (amber), "Up to date"
+(green) or "Benchmark stopped early" (red). The server keeps running after the
+benchmark finishes, so the tab always shows the last run.
+
+- **Run from any folder.** Relative paths such as `--out` are resolved from
+  the `submission` folder.
+- **Stop the server:** `python tools/dashboard.py --stop`.
+- **Skip the dashboard:** add `--no-dashboard` to `run_suite.py`.
+- **Start it by hand:** `python tools/dashboard.py`. Add `--host 0.0.0.0` to
+  view it from another device on the same network.
+
+It uses the standard library only and works offline. If port 8000 is taken,
+the next free port up to 8009 is used.
 
 ### Audit rule compliance
 
@@ -148,7 +177,8 @@ heat_controller/
   pipeline.py              wires the stages together, one frame at a time
   geometry.py, config.py   helpers and configuration loading
 tests/test_controller.py   unit / property tests
-tools/run_suite.py         multi-seed benchmark runner
+tools/run_suite.py         multi-seed benchmark runner (also feeds the live dashboard)
+tools/dashboard.py         live benchmark dashboard server (page in tools/dashboard/)
 tools/check_compliance.py  rule-compliance audit over generated scenarios
 docs/ALGORITHM.md          algorithm description
 results/                   validation commands.csv, report, diagnostics, summaries
