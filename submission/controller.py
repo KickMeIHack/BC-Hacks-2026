@@ -11,6 +11,7 @@ so no future observation can influence the current command.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import sys
 import time
@@ -36,38 +37,36 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def run(args: argparse.Namespace) -> int:
     interface = load_interface(args.config)
-    params = load_params(args.params if Path(args.params).exists() else None)
-    controller = AutonomousController(interface, params)
+    params = load_params(args.params)
+    controller = AutonomousController(interface, params, diagnostics=bool(args.log))
 
-    Path(args.commands).parent.mkdir(parents=True, exist_ok=True)
-    frames, worst_ms, total_ms = 0, 0.0, 0.0
-    log_handle = open(args.log, "w", newline="", encoding="utf-8") if args.log else None
-    try:
-        with open(args.observations, newline="", encoding="utf-8-sig") as src, \
-                open(args.commands, "w", newline="", encoding="utf-8") as dst:
-            reader = csv.DictReader(src)
-            writer = csv.DictWriter(dst, fieldnames=COMMAND_FIELDS)
-            writer.writeheader()
-            log = None
-            if log_handle:
-                log = csv.DictWriter(log_handle, fieldnames=DIAGNOSTIC_FIELDS)
-                log.writeheader()
-            for row in reader:                      # one row in ...
-                start = time.perf_counter()
-                command, diagnostics = controller.step(row)
-                elapsed_ms = (time.perf_counter() - start) * 1000.0
-                writer.writerow(command)            # ... one row out
-                if log:
-                    log.writerow(diagnostics)
-                frames += 1
-                total_ms += elapsed_ms
-                worst_ms = max(worst_ms, elapsed_ms)
-    finally:
-        if log_handle:
-            log_handle.close()
+    frames, shots, worst_ms, total_ms = 0, 0, 0.0, 0.0
+    with contextlib.ExitStack() as files:
+        # Open the input first, so a missing input creates no output files.
+        src = files.enter_context(open(args.observations, newline="", encoding="utf-8-sig"))
+        Path(args.commands).parent.mkdir(parents=True, exist_ok=True)
+        writer = csv.DictWriter(files.enter_context(open(args.commands, "w", newline="", encoding="utf-8")),
+                                fieldnames=COMMAND_FIELDS)
+        writer.writeheader()
+        log = None
+        if args.log:
+            log = csv.DictWriter(files.enter_context(open(args.log, "w", newline="", encoding="utf-8")),
+                                 fieldnames=DIAGNOSTIC_FIELDS)
+            log.writeheader()
+        for row in csv.DictReader(src):             # one row in ...
+            start = time.perf_counter()
+            command, diagnostics = controller.step(row)
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            writer.writerow(command)                # ... one row out
+            if log:
+                log.writerow(diagnostics)
+            frames += 1
+            shots += command["command_fire"]
+            total_ms += elapsed_ms
+            worst_ms = max(worst_ms, elapsed_ms)
 
     mean_ms = total_ms / frames if frames else 0.0
-    print(f"controller: {frames} frames, {controller.fire.shots} shots requested, "
+    print(f"controller: {frames} frames, {shots} shots requested, "
           f"{controller.fallback_count} fallback rows, "
           f"frame time mean {mean_ms:.3f} ms / max {worst_ms:.3f} ms", file=sys.stderr)
     return 0
@@ -77,7 +76,7 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     try:
         return run(args)
-    except FileNotFoundError as exc:
+    except OSError as exc:      # missing / unreadable input, unwritable output
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

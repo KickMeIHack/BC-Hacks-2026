@@ -55,7 +55,10 @@ def _r(value: float, digits: int = 6) -> float:
 
 
 class AutonomousController:
-    def __init__(self, interface: Dict[str, Any], params: Dict[str, Any]):
+    def __init__(self, interface: Dict[str, Any], params: Dict[str, Any],
+                 diagnostics: bool = True):
+        """`diagnostics=False` skips building the per-frame diagnostics row."""
+        self.diagnostics = diagnostics
         self.max_targets = int(interface.get("max_targets", 4))
         self.nominal_dt = 1.0 / float(interface.get("observation_rate_hz", 20))
         max_age = interface["evaluation"]["max_detection_age_ms"]
@@ -74,14 +77,15 @@ class AutonomousController:
         """Clear all memory (called when a new scenario starts)."""
         self.scenario_id = scenario_id
         self._t: Optional[float] = None
+        self._stamp_out: Optional[float] = None
         self._frame: Optional[int] = None
         self._last_target_xy: Optional[Tuple[float, float]] = None
         for stage in (self.pose, self.tracker, self.selector, self.drive, self.launcher, self.fire):
             stage.reset()
 
     # ------------------------------------------------------------------ API
-    def step(self, row: Dict[str, str]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-        """Return (command row, diagnostics row) for one observation row."""
+    def step(self, row: Dict[str, str]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+        """Return (command row, diagnostics row or None) for one observation row."""
         self._row_identity: Optional[Tuple[str, int, Any]] = None
         try:
             return self._step(row)
@@ -96,9 +100,10 @@ class AutonomousController:
         scenario_id and frame_id are copied from the row; missing values are
         repaired (and logged in `issues`). Controller time is monotonic: an
         unusable or non-increasing timestamp is replaced by the previous time
-        plus the nominal period, and that repaired time is also written to the
-        output, so the command file's timestamps never move backward. Used by
-        both the normal path and the fallback row, so the clock always
+        plus the nominal period. The output timestamp is the observation's own
+        text whenever that keeps the file in chronological order, and the
+        repaired time only when the input is missing or moves backward. Used
+        by both the normal path and the fallback row, so the clock always
         advances once per row written.
         """
         scenario = (row.get("scenario_id") or "").strip()
@@ -121,9 +126,15 @@ class AutonomousController:
             t = 0.0 if self._t is None else self._t + self.nominal_dt
             dt = self.nominal_dt
             issues.append("timestamp_repaired")
-            raw = _r(t)
+        # Output: the observation's own timestamp text whenever it keeps the
+        # file in chronological order (equal is allowed); otherwise the
+        # repaired controller time.
+        if stamp_in is not None and (self._stamp_out is None or stamp_in >= self._stamp_out):
+            stamp, self._stamp_out = raw, stamp_in
+        else:
+            stamp, self._stamp_out = _r(t), t
         self._t, self._frame = t, frame
-        return scenario, frame, raw, t, dt
+        return scenario, frame, stamp, t, dt
 
     def _step(self, row: Dict[str, str]):
         obs = parse_observation(row, self.max_targets)
@@ -164,6 +175,8 @@ class AutonomousController:
             "command_fire": int(decision.fire),
             "cancel_fire": int(decision.cancel),
         }
+        if not self.diagnostics:
+            return command, None
         return command, self._diagnostics(frame, t, state, decision, safety, target, aim,
                                            launcher, obs, report)
 
@@ -192,7 +205,7 @@ class AutonomousController:
                     tracks=len(self.tracker.tracks), accepted=report.accepted,
                     rejected="|".join(f"{k}:{v}" for k, v in sorted(report.rejected.items())),
                     reassociated=report.reassociated, outliers=report.outliers,
-                    ammo_left=self.fire.ammo_left(obs), issues="|".join(obs.issues))
+                    ammo_left=decision.ammo_left, issues="|".join(obs.issues))
         if target is not None:
             diag.update(target_uid=target.uid, track_id=target.track_id, armor_id=target.armor_id,
                         confirmed=int(target.confirmed), visible=int(target.detection is not None),
@@ -233,6 +246,8 @@ class AutonomousController:
             "command_projectile_speed_mps": _r(self.launcher.speed, 3),
             "command_fire": 0, "cancel_fire": 1,
         }
+        if not self.diagnostics:
+            return command, None
         diag = {key: "" for key in DIAGNOSTIC_FIELDS}
         diag.update(frame_id=frame, state="FAULT", fire_reason="exception",
                     issues="|".join(issues + [repr(exc)]))

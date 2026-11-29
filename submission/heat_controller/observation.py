@@ -13,17 +13,20 @@ from typing import Dict, List, Optional
 
 _TRUE = {"1", "true", "yes", "y", "t"}
 _FALSE = {"0", "false", "no", "n", "f"}
+_BOOL_TEXT = {**{text: True for text in _TRUE}, **{text: False for text in _FALSE}}
 
 
 def parse_float(raw: object) -> Optional[float]:
-    """Parse a finite float, or return None."""
-    if raw is None:
-        return None
-    text = str(raw).strip()
-    if not text:
+    """Parse a finite float, or return None.
+
+    float() already ignores surrounding whitespace and rejects empty text, so
+    no separate strip / empty check is needed (this is the hottest function in
+    the controller: ~30 calls per frame).
+    """
+    if raw is None or raw == "":          # common for empty target slots; skip the exception
         return None
     try:
-        value = float(text)
+        value = float(raw if isinstance(raw, str) else str(raw))
     except ValueError:
         return None
     return value if math.isfinite(value) else None
@@ -37,8 +40,10 @@ def parse_int(raw: object) -> Optional[int]:
 
 def parse_bool(raw: object) -> Optional[bool]:
     """Parse a 0/1 style boolean, or return None."""
-    if raw is None:
+    if raw is None or raw == "":
         return None
+    if isinstance(raw, str) and raw in _BOOL_TEXT:     # fast path: exact "0" / "1"
+        return _BOOL_TEXT[raw]
     text = str(raw).strip().lower()
     if text in _TRUE:
         return True

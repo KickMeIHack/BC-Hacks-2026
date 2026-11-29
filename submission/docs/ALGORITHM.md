@@ -17,14 +17,14 @@ output always has exactly one row per input row.
 | # | Stage | Module | What it does |
 |---|---|---|---|
 | 1 | Validate | `observation.py` | Parses every field defensively. Missing or non-finite values fall back to the *safe* interpretation and are logged as issues. |
-| 2 | Clock + pose | `pipeline.py`, `pose.py` | Keeps a monotonic clock that repairs bad timestamps. Uses the measured pose when localization is valid, otherwise dead-reckons from body velocities for up to 0.5 s, then declares the pose unreliable. |
+| 2 | Clock + pose | `pipeline.py`, `pose.py` | Keeps a monotonic clock that repairs missing or non-increasing timestamps (the repaired time is also written out, so output timestamps never move backward). Uses the measured pose when localization is valid, otherwise dead-reckons from body velocities for up to 0.5 s, then declares the pose unreliable. |
 | 3 | Safety supervisor | `safety.py` | Sets the mode: `SAFE_STOP` (e-stop), `DISABLED`, `FAULT` or `NORMAL`. Also sets the drive, launcher and fire permissions, applies speed scaling on degraded health and flags collision warnings. |
 | 4 | Detection gate | `tracking.py` | Rejects detections that are stale (older than 250 ms), low-confidence (below 0.5), mostly occluded (visible fraction below 0.4) or at an implausible height or position. |
 | 5 | Association | `tracking.py` | Associates by track ID behind an innovation gate. Unknown IDs at a missing track's predicted position (with matching armor class) are re-associated, which handles tracker ID changes. Repeated gated-out hits re-initialise the track. |
 | 6 | State estimation | `tracking.py` | One constant-velocity Kalman filter per world axis, fusing position and velocity measurements, plus a height filter. Measurement noise grows with detection age. A sustained velocity jump (wall bounce) opens the velocity covariance. Armor class is a confidence-weighted vote. |
 | 7 | Target selection | `targeting.py` | Ranks candidates by armor priority, then confirmed before tentative, then a quality score (confidence, freshness, distance). Hysteresis keeps the current target through occlusions of up to 2 s. A challenger must be confirmed and of higher priority, or clearly better at the same priority. |
-| 8 | Drivetrain | `drivetrain.py` | Proportional stand-off (4 m) and centring policy, then acceleration limits. Hard rules come last: under a collision warning at most 0.15 m/s forward and 0.95 m/s overall (inside the 0.2 / 1.0 m/s envelope the evaluator treats as safe); while inside the field, no motion toward a wall closer than 0.6 m; and the published velocity limits. Zero plus brake when motion is not permitted. |
-| 9 | Launcher | `launcher.py` | Computes the yaw and pitch solution, either line-of-sight (default) or ballistic with drop and lead. Projectile speed is the lowest that keeps flight time ≤ 0.25 s and uncompensated drop ≤ 0.15 m. Setpoints are rate-limited and clamped. In safe states the launcher holds its measured position. |
+| 8 | Drivetrain | `drivetrain.py` | Proportional stand-off (4 m) and centring policy. Safety constraints shape the target velocity:<br>• under a collision warning, at most 0.15 m/s forward and 0.95 m/s overall (inside the 0.2 / 1.0 m/s envelope the evaluator treats as safe)<br>• while inside the field, no motion toward a wall closer than 0.6 m<br>• the forward cap again after that projection<br>The published acceleration limits then apply to every command, so restrictions are approached at the maximum permitted deceleration, followed by the velocity limits. Zero plus brake (a controlled stop) when motion is not permitted. |
+| 9 | Launcher | `launcher.py` | Computes the yaw and pitch solution, either line-of-sight (default) or ballistic with drop and lead. Projectile speed is the lowest that keeps flight time ≤ 0.25 s and uncompensated drop ≤ 0.15 m. Setpoints are rate-limited and clamped on every frame. In safe states the setpoint is frozen. |
 | 10 | Interception estimate | `launcher.py`, `fire_control.py` | Distance, flight time, angular uncertainty from the filter covariance, and expected miss distance = distance × (alignment error + 2σ). |
 | 11 | Fire decision | `fire_control.py` | Fires on a single-frame rising edge, only when every gate passes (see below). |
 | 12 | Output | `pipeline.py` | Writes the command row and an optional diagnostics row (state, first failed fire gate, estimates). |
@@ -72,7 +72,10 @@ The boundary rule applies only while the robot is inside the field. In the
 generated replays the robot's own trajectory, and the targets, often leave the
 field by several metres. A robot reported outside the field cannot be against
 the configured walls, so the field model no longer describes its surroundings,
-and the controller follows its normal targeting policy. Applying the rule
+and the controller follows its normal targeting policy. Outside means
+more than 0.1 m beyond a wall, and the rule only comes back once the robot
+is fully inside again. This hysteresis stops localization noise at a wall from
+toggling the rule from frame to frame. Applying the rule
 everywhere cost about 3.5 drivetrain points against the provided evaluator,
 whose reference ignores the field. Applying it only inside costs about 0.1.
 

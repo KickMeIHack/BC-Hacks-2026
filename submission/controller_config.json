@@ -51,6 +51,7 @@
     "collision_max_forward_mps": 0.15,
     "collision_max_speed_mps": 0.95,
     "boundary_margin_m": 0.6,
+    "outside_field_band_m": 0.1,
     "degraded_speed_scale": 0.5,
     "limit_safety_factor": 0.98,
     "max_dt_s": 0.2

@@ -6,14 +6,19 @@ the lateral axis strafing toward the target side while the chassis turns).
 
 Command shaping, applied in this order:
 1. speed scaling when system health is degraded,
-2. acceleration limits (linear and angular) relative to the previous command,
-3. hard constraints that may override (1)-(2) because they are safety rules:
-   collision warning (at most a slow forward creep and a reduced speed,
-   inside the envelope the published evaluator treats as safe), field
-   boundaries (no motion toward a nearby wall while inside the field), the
-   collision forward cap once more (the wall projection can rotate speed onto
-   the forward axis), and the published velocity limits.
-If the safety supervisor forbids motion, the output is zero with the brake set.
+2. safety constraints on the *target* velocity: collision warning (at most a
+   slow forward creep and a reduced speed, inside the envelope the published
+   evaluator treats as safe), field boundaries (no motion toward a nearby
+   wall while inside the field), and the collision forward cap once more
+   (the wall projection can rotate speed onto the forward axis),
+3. the published acceleration limits (linear and angular) relative to the
+   previous command, so the command approaches the constrained target at the
+   fastest permitted rate and never changes faster than the limits allow,
+4. the published velocity limits.
+If the safety supervisor forbids motion (e-stop, disabled, movement not
+allowed, fault, localization lost), the output is zero with the brake set:
+the rules require a zero command there, and the brake requests the
+drivetrain's own controlled stop.
 """
 from __future__ import annotations
 
@@ -61,8 +66,9 @@ class DrivetrainController:
 
         vx, vy, wz = self._desired(pose, target_xy, last_known_xy)
         vx, vy, wz = vx * safety.speed_scale, vy * safety.speed_scale, wz * safety.speed_scale
+        vx, vy = self._safety_constraints(vx, vy, pose, safety)
         vx, vy, wz = self._acceleration_limits(vx, vy, wz, dt)
-        vx, vy, wz = self._hard_constraints(vx, vy, wz, pose, safety)
+        vx, vy, wz = self._velocity_limits(vx, vy, wz)
         self._prev = (vx, vy, wz)
         return DriveCommand(vx, vy, wz, brake=False)
 
@@ -96,7 +102,8 @@ class DrivetrainController:
         max_dw = self.limits["max_angular_acceleration_radps2"] * dt * self.cfg["limit_safety_factor"]
         return pvx + dvx, pvy + dvy, pwz + clamp(wz - pwz, -max_dw, max_dw)
 
-    def _hard_constraints(self, vx: float, vy: float, wz: float, pose: Pose, safety: SafetyStatus):
+    def _safety_constraints(self, vx: float, vy: float, pose: Pose,
+                            safety: SafetyStatus) -> Tuple[float, float]:
         cfg = self.cfg
         if safety.collision_warning:
             vx = min(vx, cfg["collision_max_forward_mps"])
@@ -108,7 +115,7 @@ class DrivetrainController:
             # and with it the wall rule, is preserved.
             scale = cfg["collision_max_forward_mps"] / vx
             vx, vy = vx * scale, vy * scale
-        return self._velocity_limits(vx, vy, wz)
+        return vx, vy
 
     def _boundary_filter(self, vx: float, vy: float, pose: Pose) -> Tuple[float, float]:
         """Remove any velocity component that points at a wall closer than the margin.

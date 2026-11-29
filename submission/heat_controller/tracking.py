@@ -29,7 +29,8 @@ from typing import Any, Dict, List, Optional
 
 from .observation import Detection
 
-DEFAULT_HEIGHT_M = 0.5
+DEFAULT_HEIGHT_M = 0.5           # height assumed until a detection reports one
+HEIGHT_PROCESS_NOISE_M = 0.01    # random-walk drift of the plate height, per sqrt(second)
 
 
 class AxisFilter:
@@ -92,9 +93,10 @@ class Track:
     # ----------------------------------------------------------------- state
     def _initialise(self, det: Detection, t: float) -> None:
         r_p, r_v, r_z = self._noise(det)
-        vx = det.vx if det.vx is not None else 0.0
-        vy = det.vy if det.vy is not None else 0.0
-        var_v = r_v if det.vx is not None else 1.0
+        if det.vx is not None and det.vy is not None:
+            vx, vy, var_v = det.vx, det.vy, r_v
+        else:                       # no (complete) velocity: start at rest, uncertain
+            vx, vy, var_v = 0.0, 0.0, 1.0
         self.fx = AxisFilter(det.x, vx, r_p, var_v)
         self.fy = AxisFilter(det.y, vy, r_p, var_v)
         if math.isfinite(det.z):
@@ -163,7 +165,7 @@ class Track:
         q = self.cfg["accel_noise_mps2"] ** 2
         self.fx.predict(dt, q)
         self.fy.predict(dt, q)
-        self.z_var += (0.01 ** 2) * dt
+        self.z_var += HEIGHT_PROCESS_NOISE_M ** 2 * dt
         self.t = t
 
     def innovation_ok(self, det: Detection) -> bool:
@@ -218,7 +220,7 @@ class TrackingReport:
 class TrackManager:
     def __init__(self, params: Dict[str, Any], max_detection_age_ms: float):
         self.cfg = params["tracking"]
-        self.gate = params["perception"]
+        self.perception = params["perception"]
         self.max_age_ms = float(max_detection_age_ms)
         self.reset()
 
@@ -228,7 +230,7 @@ class TrackManager:
 
     # ------------------------------------------------------------- gating
     def _rejection_reason(self, det: Detection) -> Optional[str]:
-        g = self.gate
+        g = self.perception
         if not (det.age_ms <= self.max_age_ms):
             return "stale"
         if det.confidence < g["min_confidence"]:

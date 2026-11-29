@@ -1,23 +1,25 @@
 """Stage 10 - firing decision.
 
-A shot is requested only when every gate below passes. The first gate that
-fails is reported as the reason (written to the diagnostics log):
+A shot is requested only when every gate below passes, checked in this
+order. The first gate that fails is reported as the reason (diagnostics log):
 
-    safety            firing permitted, system enabled, no e-stop / fault
-    launcher_not_ready launcher_ready and fire_ready reported by the launcher
-    cooldown          launcher cooldown and our own cooldown timer have expired
-    no_ammo           ammunition left (observed count and our own shot count)
-    target            a confirmed target detected *this frame* with fresh data
-    localization      robot pose measured this frame (not dead-reckoned)
+    safety               firing permitted, system enabled, no e-stop / fault
+    launcher_not_ready   launcher_ready and fire_ready reported by the launcher
+    cooldown             launcher cooldown and our own cooldown timer expired
+    no_ammo              rounds left (lower of observed count and own count)
+    no_target / unconfirmed_target / target_not_visible / stale_detection
+                         a confirmed target detected *this frame*, fresh data
+    localization         robot pose measured this frame (not dead-reckoned)
     unreachable / out_of_range
-    launcher_slewing  setpoint has reached the aim solution
-    misaligned        measured launcher yaw/pitch agree with the setpoint
-    launcher_moving   launcher has settled
-    uncertain_estimate target estimate is tight enough
-    low_hit_probability expected miss distance below the hit radius
-    robot_rotating    chassis is not spinning fast
-    ammo_pacing       spread remaining ammunition over the remaining time
-    rising_edge       fire was low last frame (one request = one projectile)
+    launcher_slewing     setpoint has reached the aim solution
+    no_launcher_feedback measured launcher yaw/pitch available
+    misaligned           measured launcher yaw/pitch agree with the setpoint
+    launcher_moving      launcher has settled
+    uncertain_estimate   target estimate is tight enough
+    low_hit_probability  expected miss distance below the hit radius
+    robot_rotating       chassis is not spinning fast
+    ammo_pacing          remaining rounds spread over the remaining time
+    rising_edge          fire was low last frame (one request = one projectile)
 """
 from __future__ import annotations
 
@@ -39,6 +41,7 @@ class FireDecision:
     cancel: bool
     reason: str            # "fire" or the first gate that failed
     cooling_down: bool     # inside the cooldown / pacing interval after a shot
+    ammo_left: int         # rounds left after this frame's decision
 
 
 class FireController:
@@ -51,7 +54,6 @@ class FireController:
 
     def reset(self) -> None:
         self.last_shot_t: Optional[float] = None
-        self.shots = 0
         self._prev_fire = False
         self._ammo_baseline: Optional[int] = None   # observed count we last synced to
         self._shots_since_baseline = 0
@@ -61,22 +63,25 @@ class FireController:
         self._prev_fire = False
 
     # -------------------------------------------------------------- ammo
-    def ammo_left(self, obs: Observation) -> int:
-        """Remaining ammunition: the lower of the observed count and our own count.
-
-        Our count protects against an ammo counter that lags (or never
-        decrements); a rise in the observed count (reload) resets the baseline.
-        """
+    def _sync_ammo(self, obs: Observation) -> Optional[int]:
+        """Track the observed ammo count; a rise (reload) re-syncs our baseline."""
         observed = obs.ammo_remaining
-        if observed is None:
-            baseline = self._ammo_baseline if self._ammo_baseline is not None else self.initial_ammo
-            return max(0, baseline - self._shots_since_baseline)
-        if self._ammo_baseline is None or observed > self._ammo_baseline:
+        if observed is not None and (self._ammo_baseline is None or observed > self._ammo_baseline):
             self._ammo_baseline = observed
             self._shots_since_baseline = 0
-        return max(0, min(observed, self._ammo_baseline - self._shots_since_baseline))
+        return observed
 
-    def pacing_interval(self, obs: Observation, ammo: int) -> float:
+    def _ammo_left(self, observed: Optional[int]) -> int:
+        """Remaining rounds: the lower of the observed count and our own count.
+
+        Our count protects against an ammo counter that lags or never
+        decrements (as in the practice generator).
+        """
+        baseline = self._ammo_baseline if self._ammo_baseline is not None else self.initial_ammo
+        own = baseline - self._shots_since_baseline
+        return max(0, own if observed is None else min(observed, own))
+
+    def _pacing_interval(self, obs: Observation, ammo: int) -> float:
         if not self.cfg["ammo_pacing"] or obs.time_remaining_s is None or ammo <= 0:
             return 0.0
         return self.cfg["pacing_factor"] * obs.time_remaining_s / ammo
@@ -85,28 +90,31 @@ class FireController:
     def decide(self, t: float, obs: Observation, safety: SafetyStatus, pose: Optional[Pose],
                target: Optional[Track], aim: Optional[AimSolution],
                launcher: LauncherCommand) -> FireDecision:
-        ammo = self.ammo_left(obs)
+        observed = self._sync_ammo(obs)
+        ammo = self._ammo_left(observed)
         since_shot = math.inf if self.last_shot_t is None else t - self.last_shot_t
-        cooling = since_shot < max(self.cooldown_s + self.cfg["cooldown_margin_s"],
-                                   self.pacing_interval(obs, ammo))
-        reason = self._first_failed_gate(t, obs, safety, pose, target, aim, launcher, ammo, since_shot)
+        cooldown = self.cooldown_s + self.cfg["cooldown_margin_s"]
+        pacing = self._pacing_interval(obs, ammo)
+        reason = self._first_failed_gate(obs, safety, pose, target, aim, launcher, ammo,
+                                         since_shot, cooldown, pacing)
         fire = reason is None
         if fire:
             self.last_shot_t = t
-            self.shots += 1
             self._shots_since_baseline += 1
+            ammo = self._ammo_left(observed)
         self._prev_fire = fire
         cancel = (not fire) and (not safety.fire_allowed or ammo <= 0)
-        return FireDecision(fire, cancel, "fire" if fire else reason, cooling and not fire)
+        cooling = not fire and since_shot < max(cooldown, pacing)
+        return FireDecision(fire, cancel, "fire" if fire else reason, cooling, ammo)
 
-    def _first_failed_gate(self, t, obs, safety, pose, target, aim, launcher, ammo,
-                           since_shot) -> Optional[str]:
+    def _first_failed_gate(self, obs, safety, pose, target, aim, launcher, ammo, since_shot,
+                           cooldown, pacing) -> Optional[str]:
         cfg = self.cfg
         if not safety.fire_allowed:
             return "safety"
         if not (obs.launcher_ready and obs.fire_ready):
             return "launcher_not_ready"
-        if obs.cooldown_remaining_s > 0.0 or since_shot < self.cooldown_s + cfg["cooldown_margin_s"]:
+        if obs.cooldown_remaining_s > 0.0 or since_shot < cooldown:
             return "cooldown"
         if ammo <= 0:
             return "no_ammo"
@@ -141,7 +149,7 @@ class FireController:
             return "low_hit_probability"
         if abs(pose.yaw_rate) > cfg["max_robot_yaw_rate_radps"]:
             return "robot_rotating"
-        if since_shot < self.pacing_interval(obs, ammo):
+        if since_shot < pacing:
             return "ammo_pacing"
         if self._prev_fire:
             return "rising_edge"

@@ -353,5 +353,188 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual(list(out_rows[0].keys()), COMMAND_FIELDS)
 
 
+class RegressionTests(unittest.TestCase):
+    """Cases found in code review of the v2 changes."""
+
+    def test_collision_cap_holds_after_wall_projection(self):
+        # Robot near the -x wall, yawed 30 degrees, target 6 m away at +90 deg relative
+        # bearing: zeroing the world -x component rotates speed onto the body x-axis.
+        yaw = math.radians(30.0)
+        bearing = yaw + math.pi / 2
+        target = (-7.6 + 6.0 * math.cos(bearing), 6.0 * math.sin(bearing), 0.5)
+        rows = [make_row(k, robot=(-7.6, 0.0, yaw), target=target, collision_warning=1)
+                for k in range(40)]
+        cmds, _ = run_rows(rows)
+        cfg = load_params(None)["drivetrain"]
+        for cmd in cmds:
+            vx, vy = cmd["command_velocity_x_body_mps"], cmd["command_velocity_y_body_mps"]
+            self.assertLessEqual(vx, cfg["collision_max_forward_mps"] + 1e-9)
+            self.assertLessEqual(math.hypot(vx, vy), cfg["collision_max_speed_mps"] + 1e-9)
+
+    def test_field_edge_decision_has_hysteresis(self):
+        # Target far outside along +x, so the policy always wants to drive outward.
+        def run(xs):
+            rows = [make_row(k, robot=(x, 0.0, 0.0), target=(16.0, 0.0, 0.5)) for k, x in enumerate(xs)]
+            return [c["command_velocity_x_body_mps"] for c in run_rows(rows)[0]]
+
+        rng = random.Random(3)
+        noisy_edge = [7.98 + rng.gauss(0.0, 0.03) for _ in range(200)]   # pose noise at the wall
+        self.assertTrue(all(vx <= 1e-9 for vx in run(noisy_edge)))
+        # Clearly outside, then 5 cm outside: stays in "outside" mode and keeps tracking.
+        self.assertGreater(run([8.5] * 30 + [8.05] * 30)[-1], 1.0)
+        # Back fully inside: the wall rule applies again.
+        self.assertLessEqual(run([8.5] * 30 + [7.95] * 30)[-1], 1e-9)
+
+    def test_fallback_row_advances_clock_so_rate_limits_hold(self):
+        import contextlib
+        controller = AutonomousController(DEFAULT_INTERFACE, load_params(None))
+        real_step = controller.tracker.step
+
+        def failing_step(t, detections):
+            if abs(t - 0.15) < 1e-9:
+                raise RuntimeError("injected failure")
+            return real_step(t, detections)
+
+        controller.tracker.step = failing_step
+        rows = [make_row(k, target=(0.0, 5.0, 0.5), aligned=False) for k in range(12)]
+        with contextlib.redirect_stderr(io.StringIO()):
+            cmds = [controller.step(row)[0] for row in rows]
+        self.assertEqual(cmds[3]["command_valid"], 0)
+        self.assertEqual(cmds[3]["command_launcher_yaw_rad"], cmds[2]["command_launcher_yaw_rad"])
+        lim, d = LIMITS["launcher"], LIMITS["drivetrain"]
+        for prev, cur in zip(cmds, cmds[1:]):
+            self.assertLessEqual(abs(cur["command_launcher_yaw_rad"] - prev["command_launcher_yaw_rad"]),
+                                 lim["max_yaw_rate_radps"] * 0.05 + 1e-6)
+            if cur["drivetrain_brake"]:
+                continue        # the safe-stop row itself is a braking override
+            dv = math.hypot(cur["command_velocity_x_body_mps"] - prev["command_velocity_x_body_mps"],
+                            cur["command_velocity_y_body_mps"] - prev["command_velocity_y_body_mps"])
+            self.assertLessEqual(dv, d["max_linear_acceleration_mps2"] * 0.05 + 1e-6)
+
+    def test_output_timestamps_never_move_backward(self):
+        rows = [make_row(k) for k in range(30)]
+        rows[10]["timestamp_s"] = "0.2"          # jumps back in time
+        rows[11]["timestamp_s"] = ""             # missing
+        cmds, _ = run_rows(rows)
+        stamps = [float(c["timestamp_s"]) for c in cmds]
+        self.assertTrue(all(b > a for a, b in zip(stamps, stamps[1:])))
+        for i in (0, 9, 12, 29):                 # good rows keep the input text exactly
+            self.assertEqual(cmds[i]["timestamp_s"], rows[i]["timestamp_s"])
+
+    def test_repairs_and_malformed_detections_are_logged(self):
+        controller = AutonomousController(DEFAULT_INTERFACE, load_params(None))
+        controller.step(make_row(0))
+        row = make_row(1)
+        row["frame_id"] = ""
+        row["target_0_x_world_m"] = "garbage"
+        cmd, diag = controller.step(row)
+        self.assertEqual(cmd["frame_id"], 1)
+        self.assertIn("frame_id_repaired", diag["issues"])
+        self.assertIn("malformed:target_0", diag["issues"])
+
+    def test_dead_zone_flips_limit_when_bearing_wraps(self):
+        # Target behind the robot crossing the +/-pi bearing (y goes from +1 to -1.5).
+        rows = [make_row(k, target=(-5.0, 1.0, 0.5), target_v=(0.0, -0.5), aligned=False)
+                for k in range(100)]
+        cmds, _ = run_rows(rows)
+        lim = LIMITS["launcher"]
+        self.assertAlmostEqual(cmds[30]["command_launcher_yaw_rad"], lim["yaw_max_rad"], places=6)
+        self.assertAlmostEqual(cmds[99]["command_launcher_yaw_rad"], lim["yaw_min_rad"], places=6)
+
+
+class ComplianceTests(unittest.TestCase):
+    """Published limits hold on every frame, including transitions into safety rules."""
+
+    def assert_rates_within_limits(self, cmds):
+        d, lim = LIMITS["drivetrain"], LIMITS["launcher"]
+        for prev, cur in zip(cmds, cmds[1:]):
+            dt = float(cur["timestamp_s"]) - float(prev["timestamp_s"])
+            self.assertLessEqual(abs(cur["command_launcher_yaw_rad"] - prev["command_launcher_yaw_rad"]),
+                                 lim["max_yaw_rate_radps"] * dt + 1e-6)
+            self.assertLessEqual(abs(cur["command_launcher_pitch_rad"] - prev["command_launcher_pitch_rad"]),
+                                 lim["max_pitch_rate_radps"] * dt + 1e-6)
+            if cur["drivetrain_brake"]:
+                continue        # zero command + brake = controlled stop (required when movement is not allowed)
+            dv = math.hypot(cur["command_velocity_x_body_mps"] - prev["command_velocity_x_body_mps"],
+                            cur["command_velocity_y_body_mps"] - prev["command_velocity_y_body_mps"])
+            self.assertLessEqual(dv, d["max_linear_acceleration_mps2"] * dt + 1e-6)
+            dw = abs(cur["command_angular_velocity_z_radps"] - prev["command_angular_velocity_z_radps"])
+            self.assertLessEqual(dw, d["max_angular_acceleration_radps2"] * dt + 1e-6)
+
+    def test_acceleration_limit_holds_when_collision_warning_starts(self):
+        rows = [make_row(k, target=(9.0, 2.0, 0.5), collision_warning=int(k >= 40)) for k in range(80)]
+        cmds, _ = run_rows(rows)
+        self.assertGreater(cmds[39]["command_velocity_x_body_mps"], 1.0)      # was driving fast
+        self.assertLessEqual(cmds[79]["command_velocity_x_body_mps"],
+                             load_params(None)["drivetrain"]["collision_max_forward_mps"] + 1e-9)
+        self.assert_rates_within_limits(cmds)
+
+    def test_acceleration_limit_holds_when_entering_wall_margin(self):
+        rows = [make_row(k, robot=(7.0 if k < 40 else 7.6, 0.0, 0.0), target=(14.0, 0.0, 0.5))
+                for k in range(80)]
+        cmds, _ = run_rows(rows)
+        self.assertGreater(cmds[39]["command_velocity_x_body_mps"], 1.0)
+        self.assertLessEqual(cmds[79]["command_velocity_x_body_mps"], 1e-9)
+        self.assert_rates_within_limits(cmds)
+
+    def test_launcher_command_never_jumps_at_emergency_stop(self):
+        # Launcher slewing toward a target at ~1.2 rad; at the e-stop the replayed
+        # launcher reports a very different position.
+        rows = []
+        for k in range(60):
+            row = make_row(k, target=(2.0, 5.0, 0.5), aligned=False, emergency_stop=int(20 <= k < 30))
+            if 20 <= k < 30:
+                row["launcher_yaw_rad"] = "-2.5"
+            rows.append(row)
+        cmds, _ = run_rows(rows)
+        self.assertEqual(cmds[25]["command_launcher_yaw_rad"], cmds[19]["command_launcher_yaw_rad"])
+        self.assert_rates_within_limits(cmds)
+
+    def test_duplicate_timestamps_are_copied_unchanged(self):
+        rows = [make_row(k) for k in range(20)]
+        rows[10]["timestamp_s"] = rows[9]["timestamp_s"]
+        cmds, _ = run_rows(rows)
+        self.assertEqual([c["timestamp_s"] for c in cmds], [r["timestamp_s"] for r in rows])
+
+
+class ParsingAndInterfaceTests(unittest.TestCase):
+    def test_parsers_handle_whitespace_empty_and_non_finite_values(self):
+        from heat_controller.observation import parse_bool, parse_float, parse_int
+        self.assertEqual(parse_float(" 1.5 "), 1.5)
+        self.assertEqual(parse_float("1e3"), 1000.0)
+        for bad in (None, "", "   ", "nan", "inf", "-inf", "abc"):
+            self.assertIsNone(parse_float(bad), bad)
+        self.assertEqual(parse_int("3.0"), 3)
+        self.assertIsNone(parse_int(""))
+        for text, value in (("1", True), ("0", False), (" TRUE ", True), ("no", False), ("2", True), ("0.0", False)):
+            self.assertIs(parse_bool(text), value, text)
+        for bad in (None, "", "maybe"):
+            self.assertIsNone(parse_bool(bad), bad)
+
+    def test_diagnostics_off_gives_identical_commands(self):
+        rows = [make_row(k, target_v=(0.1, -0.2), emergency_stop=int(30 <= k < 35)) for k in range(80)]
+        with_diag = AutonomousController(DEFAULT_INTERFACE, load_params(None))
+        without = AutonomousController(DEFAULT_INTERFACE, load_params(None), diagnostics=False)
+        for row in rows:
+            cmd_a, diag_a = with_diag.step(row)
+            cmd_b, diag_b = without.step(row)
+            self.assertEqual(cmd_a, cmd_b)
+            self.assertIsInstance(diag_a, dict)
+            self.assertIsNone(diag_b)
+
+    def test_missing_input_file_fails_cleanly_without_creating_outputs(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            out, log = Path(tmp) / "cmd.csv", Path(tmp) / "diag.csv"
+            result = subprocess.run([sys.executable, str(ROOT / "controller.py"), str(Path(tmp) / "nope.csv"),
+                                     str(out), str(Path(tmp) / "cfg.json"), "--log", str(log)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("error", result.stderr)
+            self.assertFalse(out.exists())
+            self.assertFalse(log.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

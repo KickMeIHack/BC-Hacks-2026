@@ -25,13 +25,11 @@ CATEGORIES = ["target_selection", "drivetrain_control", "launcher_tracking",
 
 
 def parse_seeds(text: str):
+    """'1-5,8' -> [1, 2, 3, 4, 5, 8]. Shared with check_compliance.py."""
     seeds = []
     for part in text.split(","):
-        if "-" in part:
-            lo, hi = part.split("-")
-            seeds.extend(range(int(lo), int(hi) + 1))
-        else:
-            seeds.append(int(part))
+        lo, _, hi = part.partition("-")
+        seeds.extend(range(int(lo), int(hi or lo) + 1))
     return seeds
 
 
@@ -83,17 +81,18 @@ def main() -> int:
                     report = evaluate_one(benchmark, workdir, cmd, label)
                     results[label].setdefault(difficulty, []).append(report)
 
-    lines = ["| Controller | Difficulty | Runs | Mean total | Min total | "
+    lines = ["| Controller | Difficulty | Runs | Mean total | Max total | Min total | "
              + " | ".join(c.replace("_", " ") for c in CATEGORIES)
              + " | Shots | Good shots | Safety violations |",
-             "|" + "---|" * (8 + len(CATEGORIES))]
+             "|" + "---|" * (9 + len(CATEGORIES))]
     for label, by_difficulty in results.items():
         for difficulty, reports in by_difficulty.items():
             totals = [r["total_score"] for r in reports]
             cats = [statistics.mean(r["categories"][c]["score"] for r in reports) for c in CATEGORIES]
             lines.append(
                 f"| {label} | {difficulty} | {len(reports)} | {statistics.mean(totals):.2f} | "
-                f"{min(totals):.2f} | " + " | ".join(f"{c:.2f}" for c in cats) + " | "
+                f"{max(totals):.2f} | {min(totals):.2f} | "
+                + " | ".join(f"{c:.2f}" for c in cats) + " | "
                 f"{sum(r['shots_requested'] for r in reports)} | "
                 f"{sum(r['successful_shots'] for r in reports)} | "
                 f"{sum(r['safety_violations'] for r in reports)} |")

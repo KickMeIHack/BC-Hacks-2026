@@ -15,11 +15,10 @@ time and the uncompensated gravity drop inside their budgets, so long shots
 are fast and flat while short shots are not needlessly hot.
 
 Setpoints are slew-limited to the published launcher yaw/pitch rates and
-clamped to the yaw/pitch ranges. When the safety supervisor withholds the
-launcher, the setpoint holds the launcher's measured position. If the launcher
-is not where it was last commanded, that hold makes the setpoint jump, but
-commanding the position the launcher already has moves nothing, so the hold is
-exempt from the slew limit.
+clamped to the yaw/pitch ranges, on every frame without exception. When the
+safety supervisor withholds the launcher (e-stop, disabled, fault, launcher not
+ready), the setpoint is frozen at its last value: no new motion is requested
+and the command never jumps.
 """
 from __future__ import annotations
 
@@ -126,10 +125,8 @@ class LauncherController:
             self._pitch = obs.launcher_pitch if obs.launcher_pitch is not None else 0.0
 
         if hold:
-            # Not permitted to move the launcher: hold its measured position.
-            target_yaw = obs.launcher_yaw if obs.launcher_yaw is not None else self._yaw
-            target_pitch = obs.launcher_pitch if obs.launcher_pitch is not None else self._pitch
-            self._yaw, self._pitch = target_yaw, target_pitch
+            # Not permitted to move the launcher: freeze the setpoint.
+            target_yaw, target_pitch = self._yaw, self._pitch
         else:
             target_yaw = aim.yaw if aim is not None else self._yaw
             target_pitch = aim.pitch if aim is not None else self._pitch

@@ -1,7 +1,7 @@
 {
   "benchmark_version": "1.0.0",
   "frames_evaluated": 600,
-  "total_score": 98.113,
+  "total_score": 98.073,
   "maximum_score": 100,
   "categories": {
     "target_selection": {
@@ -10,9 +10,9 @@
       "ratio": 0.9233
     },
     "drivetrain_control": {
-      "score": 14.452,
+      "score": 14.412,
       "maximum": 15,
-      "ratio": 0.9634
+      "ratio": 0.9608
     },
     "launcher_tracking": {
       "score": 19.811,

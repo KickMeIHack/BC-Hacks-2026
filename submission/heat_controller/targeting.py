@@ -50,18 +50,18 @@ class TargetSelector:
             self.current_uid = None
             return None
 
-        def key(track: Track):
-            return (self.rank(track), not track.confirmed, -self.quality(track, t, pose))
-
-        best = min(eligible, key=key)
+        rank = {tr.uid: self.rank(tr) for tr in eligible}
+        quality = {tr.uid: self.quality(tr, t, pose) for tr in eligible}
+        best = min(eligible, key=lambda tr: (rank[tr.uid], not tr.confirmed, -quality[tr.uid]))
         current = next((tr for tr in eligible if tr.uid == self.current_uid), None)
         choice = best
         if current is not None and best is not current:
-            if self.rank(best) < self.rank(current):
+            if rank[best.uid] < rank[current.uid]:
                 # Higher-priority target: switch once it is confirmed.
                 choice = best if best.confirmed else current
-            elif (self.quality(best, t, pose) < self.quality(current, t, pose) + self.switch_margin
-                  and (current.confirmed or not best.confirmed)):
-                choice = current
+            elif best.confirmed and not current.confirmed:
+                choice = best        # same priority: a confirmed track beats a tentative one
+            elif quality[best.uid] < quality[current.uid] + self.switch_margin:
+                choice = current     # same priority: hysteresis
         self.current_uid = choice.uid
         return choice
