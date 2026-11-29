@@ -31,6 +31,14 @@ const rocks=[[205,145,100,75],[540,185,130,100],[810,375,80,90]];
 const defaultMascot=new Image();defaultMascot.onload=()=>{if(!mascot)mascot=defaultMascot};defaultMascot.src="mascot.png";
 function rect(x,y,w,h,fill){ctx.fillStyle=fill;ctx.fillRect(x,y,w,h)}
 function circle(x,y,r,fill){ctx.fillStyle=fill;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()}
+const explosionImage=new Image();
+explosionImage.src="explosion.png";
+function drawExplosion(x,y,time,size){
+  const frame=Math.floor(time/100);
+  if(frame<0||frame>=17||!explosionImage.naturalWidth)return;
+  const w=size*142/200;
+  ctx.drawImage(explosionImage,frame%5*142,Math.floor(frame/5)*200,142,200,x-w/2,y-size/2,w,size);
+}
 function draw(){
   for(const tile of tiles){rect(tile.x,tile.y,24,24,tile.c);if(tile.speck)rect(tile.x+7,tile.y+11,3,4,"#3c5237")}
   for(let x=0;x<W;x+=48)rect(x,0,1,H,"#ffffff07");
@@ -65,10 +73,14 @@ function draw(){
   ctx.save();ctx.translate(x,y);ctx.scale(flip,1);
   if(mascot){const scale=Math.min(77/mascot.width,77/mascot.height),w=mascot.width*scale,h=mascot.height*scale;ctx.drawImage(mascot,-w/2,-h/2,w,h)}else{rect(-15,-14,30,30,"#122824");rect(-13,-16,26,27,"#d8f9b9");rect(-10,-11,20,15,"#466d51");rect(-8,-8,5,6,"#d7ff93");rect(3,-8,5,6,"#d7ff93");rect(-4,4,8,3,"#bee781");rect(-2,-21,4,5,"#d8f9b9");rect(-5,-23,10,3,"#c5f87c")}
   ctx.restore();
-  if(phase==="effect"&&(stage===0||stage===1||stage===3)){
+  if((phase==="effect"||phase==="reveal")&&(stage===0||stage===1||stage===3)){
     const frames=[[[335,435],[440,305]],[[335,435],[230,535]],null,[[695,420],[710,235]]][stage];
     const [a,b]=frames;
-    if(progress<.68){const q=progress/.68,cx=tween(a[0],b[0],q),cy=tween(a[1],b[1],q);circle(cx,cy,9,"#b6f76f38");rect(cx-4,cy-4,8,8,"#e2ffb3")}else{const q=(progress-.68)/.32;ctx.strokeStyle="rgba(182,247,111,"+(1-q)+")";ctx.lineWidth=3;ctx.beginPath();ctx.arc(b[0],b[1],10+24*q,0,Math.PI*2);ctx.stroke()}
+    if(phase==="effect"&&progress<.68){const q=progress/.68,cx=tween(a[0],b[0],q),cy=tween(a[1],b[1],q);circle(cx,cy,9,"#b6f76f38");rect(cx-4,cy-4,8,8,"#e2ffb3")}else{
+      const duration=scenes[stage].duration;
+      const time=phase==="effect"?elapsed-duration*.68:duration*(1-.68)+elapsed;
+      drawExplosion(b[0],b[1],time,stage===0?170:130);
+    }
   }
 }
 function update(){$("play").textContent=phase==="ready"||paused?"▶ Play":"Ⅱ Pause";$("play").disabled=phase==="complete"}
@@ -117,4 +129,5 @@ function loop(time){
   draw();requestAnimationFrame(loop)
 }
 reset();requestAnimationFrame(loop);
+
 

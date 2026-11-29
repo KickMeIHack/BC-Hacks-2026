@@ -16,6 +16,7 @@ Use the sprite buttons to select local images. Custom sprites remain selected du
 - `style.css`: layout and styling
 - `app.js`: scripted animation playback and local sprite controls
 - `mascot.png`: original presentation mascot
+- `explosion.png`: transparent replay animation sprite sheet ([original GIF on GIPHY](https://giphy.com/stickers/pKWCBvHevLcMU))
 - `fonts/`: Comic Neue fonts and their licence
 
 Hosted demo: https://bchacks-robot-replay.chic-bead-0369.chatgpt.site/
