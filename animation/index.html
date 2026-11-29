@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot Replay</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="workspace">
+  <section class="arena card" aria-label="Animated arena">
+    <div class="canvaswrap">
+      <canvas id="arena" width="960" height="600" role="img" aria-label="Top-down scripted robot replay with a mascot bot, terrain and red warning markers"></canvas>
+      <div id="overlay" class="overlay"><button class="primary start" id="start">▶ Start replay</button></div>
+    </div>
+    <div class="controls">
+      <button id="play" class="secondary" aria-label="Play or pause replay">▶ Play</button>
+      <button id="restart" class="secondary">↻ Restart</button>
+      
+      <label class="secondary upload" for="mascot" id="mascotStatus" title="Replace the mascot image">Mascot</label>
+      <input id="mascot" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+      <button id="enemy1Status" class="secondary" title="Replace the first enemy sprite">Enemy 1 sprite</button>
+      <input id="enemy1" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+      <button id="enemy2Status" class="secondary" title="Replace the second enemy sprite">Enemy 2 sprite</button>
+      <input id="enemy2" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+      <button id="enemy3Status" class="secondary" title="Replace the small enemy sprite">Small enemy sprite</button>
+      <input id="enemy3" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+    </div>
+  </section>
+  <aside class="card decisions" aria-live="polite">
+    <div id="decisionBody" class="decisionbody"><div class="empty">Waiting for replay</div></div>
+    <div class="panelbottom"><span>Scripted replay</span></div>
+  </aside>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

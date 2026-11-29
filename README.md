@@ -10,6 +10,22 @@ drivetrain, launcher yaw/pitch, projectile speed, fire and cancel-fire.
 * **Validation output:** [`results/commands.csv`](results/commands.csv), generated from the provided
   validation scenario (`practice_42_medium`)
 
+## Interactive Animation
+
+A scripted 2D visual demonstration created by The Protomen for BC Hacks 2026.
+
+To run the animation locally, open `animation/index.html` in your browser.
+
+On Windows:
+
+```cmd
+start animation\index.html
+```
+
+No additional dependencies or installation are required.
+
+For more information, see the [Animation README](animation/README.md).
+
 ## Results
 
 Scores from the organisers' `benchmark.py`:
